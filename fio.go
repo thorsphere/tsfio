@@ -1,3 +1,9 @@
+// Required Notice: Copyright (c) 2023-2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
+
 // Package tsfio provides a file I/O toolkit that extends the standard library with
 // utility functions for common file operations and testing workflows.
 //
@@ -25,35 +31,25 @@
 //
 // Normalization: Standardize line endings across platforms. Converts Windows (CR LF) and
 // Mac (CR) line endings to Unix line feed format (LF).
-//
-// Copyright (c) 2023-2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
 package tsfio
 
-// Import standard library packages and tserr
+// Import packages
 import (
-	"fmt"           // fmt
-	"io/fs"         // fs
-	"os"            // os
-	"path/filepath" // filepath
-	"time"          // time
+	"fmt"           // Import fmt to format operation details.
+	"io/fs"         // Import fs for file modes.
+	"os"            // Import os for filesystem operations.
+	"path/filepath" // Import filepath to handle native paths.
+	"time"          // Import time to update file timestamps.
 
-	"github.com/thorsphere/tserr" // tserr
+	"github.com/thorsphere/tserr" // Import tserr for structured errors.
 )
 
-// The constants hold the default flags and file mode
+// The constants define the default open flags and creation modes.
 const (
-	// Int flags holds the default for files opened read-write, created if it does not exist, data is appended
-	flags int = os.O_APPEND | os.O_CREATE | os.O_RDWR
-	// FileMode fperm holds the default file mode and permission bits
-	fperm fs.FileMode = 0644
-	// FileMode dperm holds the default directory mode and permissions bits
-	dperm fs.FileMode = 0755
+	flags int         = os.O_APPEND | os.O_CREATE | os.O_RDWR // Open for read, append, and creation.
+	fperm fs.FileMode = 0644                                 // Default permissions for new files.
+	dperm fs.FileMode = 0755                                 // Default permissions for new directories.
 )
-
-// Note: All external file input output functions must contain a CheckFile or CheckDir call at the beginning.
-// This can't be tested, because a failed test could break the testing environment.
 
 // OpenFile opens the named file fn with default flags and permission bits. If the file does
 // not exist, it is created. If the directory to the file does not exist, the file will
@@ -88,8 +84,7 @@ func OpenFile(fn Filename) (*os.File, error) {
 	return f, nil
 }
 
-// CloseFile closes f and f is unusable for file input output. An error is returned
-// if f has already been closed.
+// CloseFile closes f and returns an error if f is nil or cannot be closed.
 func CloseFile(f *os.File) error {
 	// Return error in case f is nil
 	if f == nil {
@@ -104,10 +99,19 @@ func CloseFile(f *os.File) error {
 	return nil
 }
 
+// closeFileOnReturn closes f and records a close error only if no earlier error occurred.
+func closeFileOnReturn(f *os.File, err *error) {
+	// Always close the file, even when the operation already failed.
+	if closeErr := CloseFile(f); *err == nil {
+		// Report the close result without replacing the primary error.
+		*err = closeErr
+	}
+}
+
 // WriteStr writes string s to file with filename fn. It returns an error, if any. If
 // fn exists already, the string will be appended to the file. If fn does not exist,
 // it will create fn.
-func WriteStr(fn Filename, s string) error {
+func WriteStr(fn Filename, s string) (err error) {
 	// Return an error in case fn contains a blocked directory or filename
 	if e := CheckFile(fn); e != nil {
 		return tserr.Check(&tserr.CheckArgs{F: string(fn), Err: e})
@@ -119,18 +123,14 @@ func WriteStr(fn Filename, s string) error {
 	if err != nil {
 		return tserr.Op(&tserr.OpArgs{Op: "OpenFile", Fn: string(fn), Err: err})
 	}
+	// Close the file on every return, preserving any write error.
+	defer closeFileOnReturn(f, &err)
 	// Write string s to file fn
 	if _, e := f.WriteString(s); e != nil {
-		// On error, close file and return error
-		f.Close()
+		// Report the failed write.
 		return tserr.Op(&tserr.OpArgs{Op: "write string to", Fn: string(fn), Err: e})
 	}
-	// Close file
-	if e := f.Close(); e != nil {
-		// Return error, if Close fails
-		return tserr.Op(&tserr.OpArgs{Op: "Close", Fn: string(fn), Err: e})
-	}
-	// No error occurred, return nil
+	// Let the deferred close report any remaining error.
 	return nil
 }
 
@@ -195,8 +195,7 @@ func TouchFile(fn Filename) error {
 	return nil
 }
 
-// ReadFile reads f and and returns it contents. It returns an error, if any. If a file
-// does not exist, it returns an error. If successful, error will be nil.
+// ReadFile returns the contents of f or an error if f cannot be read.
 func ReadFile(f Filename) ([]byte, error) {
 	// Return an error in case f contains a blocked directory or filename
 	if e := CheckFile(f); e != nil {
@@ -212,24 +211,18 @@ func ReadFile(f Filename) ([]byte, error) {
 	return b, nil
 }
 
-// Append holds filename fileA, the file to be extended by contents from file I,
-// and filename fileI, which is the input file and will be appended to fileA.
+// Append holds the destination and input paths for AppendFile.
 type Append struct {
-	FileA Filename // fileA to be extended
-	FileI Filename // fileI holds the contents to be appended to fileA
+	FileA Filename // The file to extend or create.
+	FileI Filename // The file whose contents are appended to FileA.
 }
 
-// AppendFile appends a file to another file. It receives a pointer to struct
-// Append which holds fileA, the file to be extended by contents of fileI and
-// fileI, the input file, holding the contents to be appended to fileA. As result,
-// fileA holds its original content extended by the contents of fileI, and fileI
-// remains as before. If fileA does not exist, it is created as empty file and as
-// result will hold the contents of fileI. If fileI does not exist, it returns
-// an error. AppendFile returns an error, if any.
-func AppendFile(a *Append) error {
+// AppendFile appends the contents of a.FileI to a.FileA, creating a.FileA if
+// necessary. It returns an error if a is nil or either operation fails.
+func AppendFile(a *Append) (err error) {
 	// Return error if pointer a is nil.
 	if a == nil {
-		return fmt.Errorf("nil pointer")
+		return tserr.NilPtr()
 	}
 	// Return an error in case fileA contains a blocked directory or filename
 	if e := CheckFile(a.FileA); e != nil {
@@ -251,23 +244,19 @@ func AppendFile(a *Append) error {
 	if erro != nil {
 		return tserr.Op(&tserr.OpArgs{Op: "OpenFile", Fn: string(a.FileA), Err: erro})
 	}
+	// Close the destination on every return, preserving any write error.
+	defer closeFileOnReturn(f, &err)
 	// Write contents of fileI to fileA
 	if _, e := f.Write(out); e != nil {
-		// If Write filas, close fileA and return error
-		f.Close()
+		// Report the failed append.
 		return tserr.Op(&tserr.OpArgs{Op: fmt.Sprintf("append file %v to", a.FileI), Fn: string(a.FileA), Err: e})
 	}
-	// Close fileA
-	if e := f.Close(); e != nil {
-		// If Close fails, return error
-		return tserr.Op(&tserr.OpArgs{Op: "Close", Fn: string(a.FileA), Err: e})
-	}
-	// No error occurred, return nil
+	// Let the deferred close report any remaining error.
 	return nil
 }
 
-// ExistsFile returns true if file fn exists, returns false otherwise. It returns false and an error
-// if there is any. If fn is a directory, ExistsFile returns false and an error.
+// ExistsFile reports whether os.Stat finds fn. It returns an error for an empty
+// fn or a stat failure other than a missing path. It does not validate fn's type or blocklist status.
 func ExistsFile(fn Filename) (bool, error) {
 	// Return an error in case fn is empty
 	if fn == "" {
@@ -277,8 +266,8 @@ func ExistsFile(fn Filename) (bool, error) {
 	return exists[Filename](fn)
 }
 
-// ExistsDir returns true if directory dn exists, returns false otherwise. It returns false and an error
-// if there is any. If dn is a file, ExistsDir returns false and an error.
+// ExistsDir reports whether os.Stat finds dn. It returns an error for an empty
+// dn or a stat failure other than a missing path. It does not validate dn's type or blocklist status.
 func ExistsDir(dn Directory) (bool, error) {
 	// Return an error in case dn is empty
 	if dn == "" {
@@ -422,19 +411,16 @@ func FileSize(fn Filename) (int64, error) {
 	return fi.Size(), nil
 }
 
-// Copy holds the source file Src and the destination file Dst for the copy operation of CopyFile.
+// Copy holds the source and destination paths for CopyFile.
 type Copy struct {
-	Src Filename // Src holds the source file for the copy operation of CopyFile
-	Dst Filename // Dst holds the destination file for the copy operation of CopyFile
+	Src Filename // The existing file to read.
+	Dst Filename // The new file to create.
 }
 
-// CopyFile copies the contents of file src to dst. If dst does not exist,
-// it is created as an empty file and as result will hold the contents of src.
-// It returns an error if dst already exists, if src does not exist,
-// if src or dst contains a blocked directory or filename,
-// if src is a directory, if dst is a directory or
-// if there is any error during the copy process.
-func CopyFile(a *Copy) error {
+// CopyFile copies a.Src to a new file at a.Dst. It returns an error if a is nil,
+// a path is invalid, a.Dst already exists, or any file operation fails.
+// A failure after creating a.Dst may leave a partial copy.
+func CopyFile(a *Copy) (err error) {
 	// Return error if pointer a is nil.
 	if a == nil {
 		return tserr.NilFailed("CopyFile")
@@ -455,56 +441,28 @@ func CopyFile(a *Copy) error {
 		return tserr.Op(&tserr.OpArgs{Op: "Open", Fn: string(a.Src), Err: err})
 	}
 
-	// Check if destination file already exists
-	b, err := ExistsFile(a.Dst)
-	// Return an error if ExistsFile fails
-	if err != nil {
-		// Attempt to close source file before returning error
-		srcFile.Close()
-		// Return error if ExistsFile fails
-		return tserr.Op(&tserr.OpArgs{Op: "ExistsFile", Fn: string(a.Dst), Err: err})
-	}
+	// Close the source on every return after it is opened.
+	defer closeFileOnReturn(srcFile, &err)
 
-	// Return an error if destination file already exists
-	if b {
-		// Attempt to close source file before returning error
-		srcFile.Close()
-		// Return error if destination file already exists
+	// Create the destination only if its directory entry does not already exist.
+	dstFile, err := os.OpenFile(string(a.Dst), os.O_WRONLY|os.O_CREATE|os.O_EXCL, fperm)
+	// Report an existing destination without opening it for writing.
+	if os.IsExist(err) {
 		return tserr.AlreadyExistent(string(a.Dst))
 	}
-
-	// Create destination file
-	dstFile, err := OpenFile(a.Dst)
+	// Report other creation failures.
 	if err != nil {
-		// Attempt to close source file before returning error
-		srcFile.Close()
-		// Return error if OpenFile fails
 		return tserr.Op(&tserr.OpArgs{Op: "Create", Fn: string(a.Dst), Err: err})
 	}
+	// Close the destination on every return after it is created.
+	defer closeFileOnReturn(dstFile, &err)
 
 	// Copy contents from source to destination
 	if _, err := dstFile.ReadFrom(srcFile); err != nil {
-		// Attempt to close files before returning error
-		srcFile.Close()
-		dstFile.Close()
-		// Return error if ReadFrom fails
+		// Report the failed transfer.
 		return tserr.Op(&tserr.OpArgs{Op: "ReadFrom", Fn: fmt.Sprintf("%v to %v", a.Src, a.Dst), Err: err})
 	}
 
-	// Close source file
-	if err := srcFile.Close(); err != nil {
-		// Attempt to close destination file before returning error
-		dstFile.Close()
-		// Return error if Close fails
-		return tserr.Op(&tserr.OpArgs{Op: "Close", Fn: string(a.Src), Err: err})
-	}
-
-	// Close destination file
-	if err := dstFile.Close(); err != nil {
-		// Return error if Close fails
-		return tserr.Op(&tserr.OpArgs{Op: "Close", Fn: string(a.Dst), Err: err})
-	}
-
-	// No error occurred, return nil
+	// Let the deferred closes report any remaining error.
 	return nil
 }
