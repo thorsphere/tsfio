@@ -1,145 +1,104 @@
-// Copyright (c) 2023-2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
+// Required Notice: Copyright (c) 2023-2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
+
 package tsfio_test
 
-// Import standard library packages as well as tserr and tsfio
+// Import packages
 import (
-	"testing" // testing
+	"testing" // Import the testing package for unit tests.
 
-	"github.com/thorsphere/tserr" // tserr
-	"github.com/thorsphere/tsfio" // tsfio
+	"github.com/thorsphere/tsfio" // Import the tsfio package under test.
 )
 
-// TestPrintable1 tests Printable, if it returns the identical string, if the provided string a only
-// contains printable runes. The test fails, if not.
-func TestPrintable1(t *testing.T) {
-	// Retrieve the return string from Printable for a test string with only printable runes
-	str := tsfio.Printable(testcase)
-	// The test fails, if the retrieved string does not equal the provided string with only printable runes
-	if str != testcase {
-		t.Error(tserr.Return(&tserr.ReturnArgs{Op: "Printable", Actual: str, Want: testcase}))
+// TestPrintable verifies that filtering preserves printable runes in order.
+func TestPrintable(t *testing.T) {
+	// Define representative printable, control, and malformed input strings.
+	tests := []struct {
+		name string // The subtest name.
+		in   string // The input string.
+		want string // The expected filtered string.
+	}{
+		{name: "empty"},
+		{name: "printable Unicode and spaces", in: " ú界 🙂 ", want: " ú界 🙂 "},
+		{name: "mixed controls", in: "\x00a\tú\r\n界\x7f", want: "aú界"},
+		{name: "only non-printable runes", in: "\t\n\u00a0"},
+		{name: "encoded replacement rune", in: "a\ufffdb", want: "a\ufffdb"},
+		{name: "malformed UTF-8", in: "a\xff\xfeb", want: "a\ufffd\ufffdb"},
+	}
+	// Run each filtering case independently.
+	for _, tt := range tests {
+		// Check the filtered output in a named subtest.
+		t.Run(tt.name, func(t *testing.T) {
+			// Compare the filtered string with the expected string.
+			if got := tsfio.Printable(tt.in); got != tt.want {
+				// Quote strings to make invisible characters visible in failures.
+				t.Errorf("Printable(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
 	}
 }
 
-// TestPrintable2 tests Printable to return a string, if the provided string contains a non-printable rune.
-// The test fails, if the retrieved string does not equal the provided string without the non-printable rune.
-func TestPrintable2(t *testing.T) {
-	// Retrieve the return string from Printable for a test string with one non-printable rune
-	str := tsfio.Printable(testcase_unix)
-	// Return an error if the returned string does not equal the provided string without the non-printable rune
-	if str != testcase {
-		t.Error(tserr.Return(&tserr.ReturnArgs{Op: "Printable", Actual: str, Want: testcase}))
+// TestIsPrintable verifies the boolean and error contracts for string slices.
+func TestIsPrintable(t *testing.T) {
+	// Define cases for valid strings, invalid strings, and empty slices.
+	tests := []struct {
+		name    string   // The subtest name.
+		in      []string // The input slice.
+		want    bool     // Whether every string should be printable.
+		wantErr bool     // Whether the call should return an error.
+	}{
+		{name: "nil slice", wantErr: true},
+		{name: "empty slice", in: []string{}, wantErr: true},
+		{name: "empty string", in: []string{""}, want: true},
+		{name: "printable Unicode and spaces", in: []string{"a b", "ú界🙂"}, want: true},
+		{name: "control in later string", in: []string{"abc", "d\ne"}},
+		{name: "non-breaking space", in: []string{"a\u00a0b"}},
+		{name: "encoded replacement rune", in: []string{"a\ufffdb"}, want: true},
+		{name: "malformed UTF-8", in: []string{"a\xffb"}},
+	}
+	// Run each validation case independently.
+	for _, tt := range tests {
+		// Check both return values in a named subtest.
+		t.Run(tt.name, func(t *testing.T) {
+			// Validate the input slice.
+			got, err := tsfio.IsPrintable(tt.in)
+			// Compare the result and error presence with expectations.
+			if got != tt.want || (err != nil) != tt.wantErr {
+				// Report both return values for diagnosis.
+				t.Errorf("IsPrintable(%q) = (%t, %v), want %t with error present: %t", tt.in, got, err, tt.want, tt.wantErr)
+			}
+		})
 	}
 }
 
-// TestIsPrintable1 tests IsPrintable to return true, if the provided slice of strings only contains
-// printable runes. The test fails, if IsPrintable returns an error or false.
-func TestIsPrintable1(t *testing.T) {
-	// Retrieve a slice of two strings with only printable runes
-	str := []string{testcase, testcase}
-	// Retrieve return values from IsPrintable
-	b, e := tsfio.IsPrintable(str)
-	// The test fails, if IsPrintable returns an error
-	if e != nil {
-		t.Error(tserr.Op(&tserr.OpArgs{Op: "IsPrintable", Fn: "slice of strings", Err: e}))
+// TestRuneToPrintable verifies filtering and Go's invalid-rune conversion.
+func TestRuneToPrintable(t *testing.T) {
+	// Define cases for printable, non-printable, and invalid runes.
+	tests := []struct {
+		name string // The subtest name.
+		in   rune   // The input rune.
+		want string // The expected string.
+	}{
+		{name: "zero rune"},
+		{name: "printable Unicode", in: testRP, want: string(testRP)},
+		{name: "control rune", in: testRNp},
+		{name: "encoded replacement rune", in: '\ufffd', want: "\ufffd"},
+		{name: "negative rune", in: -1, want: "\ufffd"},
+		{name: "surrogate", in: 0xd800, want: "\ufffd"},
+		{name: "above Unicode range", in: 0x110000, want: "\ufffd"},
 	}
-	// The test fails, if IsPrintable returns false
-	if !b {
-		t.Error(tserr.Return(&tserr.ReturnArgs{Op: "IsPrintable", Actual: "false", Want: "true"}))
-	}
-}
-
-// TestIsPrintable2 tests IsPrintable to return false, if the provided slice of strings contains
-// a non-printable rune. The test fails, if IsPrintable returns an error or true.
-func TestIsPrintable2(t *testing.T) {
-	// Retrieve a slice of two strings with one string containing a non-printable rune
-	str := []string{testcase_unix, testcase}
-	// Retrieve return values of IsPrintable
-	b, e := tsfio.IsPrintable(str)
-	// The test fails, if IsPrintable returns an error
-	if e != nil {
-		t.Error(tserr.Op(&tserr.OpArgs{Op: "IsPrintable", Fn: "slice of strings", Err: e}))
-	}
-	// The test fails, if IsPrintable returns true
-	if b {
-		t.Error(tserr.Return(&tserr.ReturnArgs{Op: "IsPrintable", Actual: "true", Want: "false"}))
-	}
-}
-
-// TestIsPrintableEmpty1 tests IsPrintable to return false and an error in case of an empty slice of strings. It fails
-// if IsPrintable returns nil or true.
-func TestIsPrintableEmpty1(t *testing.T) {
-	// Retrieve an empty slice of strings
-	str := []string{}
-	// Test IsPrintable to return false and an error in case of an empty slice of strings. It fails
-	// if IsPrintable returns nil or true.
-	testIsPrintableEmpty(t, str)
-}
-
-// TestIsPrintableEmpty2 tests IsPrintable to return false and an error in case of a slice of strings which is nil. It fails
-// if IsPrintable returns nil or true.
-func TestIsPrintableEmpty2(t *testing.T) {
-	// Retrieve a slice of strings which is nil
-	var str []string = nil
-	// Test IsPrintable to return false and an error. It fails if IsPrintable returns nil or true.
-	testIsPrintableEmpty(t, str)
-}
-
-// testIsPrintableEmpty tests IsPrintable to return false and an error in case of an empty slice of strings or a slice of strings
-// which is nil. It fails if IsPrintable returns nil or true.
-func testIsPrintableEmpty(t *testing.T, str []string) {
-	// Panic if t is nil
-	if t == nil {
-		panic(tserr.NilPtr())
-	}
-	// The test fails if length of str is higher than zero
-	if len(str) > 0 {
-		t.Error(tserr.EqualInt(&tserr.EqualIntArgs{Var: "len(str)", Actual: int64(len(str)), Want: 0}))
-	}
-	// Retrieve return values from IsPrintable for str
-	b, e := tsfio.IsPrintable(str)
-	// The test fails if IsPrintable returns nil instead of an error
-	if e == nil {
-		t.Error(tserr.NilFailed("IsPrintable"))
-	}
-	// The test fails if IsPrintable returns true
-	if b {
-		t.Error(tserr.Return(&tserr.ReturnArgs{Op: "IsPrintable", Actual: "true", Want: "false"}))
-	}
-}
-
-// TestRuneToPrintableEmpty tests RuneToPrintable to return an empty string if the given rune r is empty. The test fails,
-// if RuneToPrintable returns a non-empty string.
-func TestRuneToPrintableEmpty(t *testing.T) {
-	// Retrieve empty rune r
-	var r rune
-	// Retrieve string from RuneToPrintable for r
-	s := tsfio.RuneToPrintable(r)
-	// The test fails if the retrieved string s is non-empty
-	if s != "" {
-		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "s", Want: "", Actual: s}))
-	}
-}
-
-// TestRuneToPrintableP tests RuneToPrintable to return the printable rune as string. The test fails, if
-// RuneToPrintable returns a string which does not equal the printable rune as string.
-func TestRuneToPrintableP(t *testing.T) {
-	// Retrieve printable rune as string s
-	s := tsfio.RuneToPrintable(testRP)
-	// The test fails, if s does not equal the printable rune as string
-	if s != string(testRP) {
-		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "s", Want: string(testRP), Actual: s}))
-	}
-}
-
-// TestRuneToPrintableNp tests RuneToPrintable to return an empty string for a non-printable rune. The test fails, if
-// RuneToPrintable returns a non-empty string.
-func TestRuneToPrintableNp(t *testing.T) {
-	// Retrieve string s for the non-printable rune
-	s := tsfio.RuneToPrintable(testRNp)
-	// The test fails, if s is a non-empty string
-	if s != "" {
-		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "s", Want: "", Actual: s}))
+	// Run each conversion case independently.
+	for _, tt := range tests {
+		// Check the converted string in a named subtest.
+		t.Run(tt.name, func(t *testing.T) {
+			// Compare the conversion with the expected string.
+			if got := tsfio.RuneToPrintable(tt.in); got != tt.want {
+				// Report the numeric rune value to preserve invalid values in failures.
+				t.Errorf("RuneToPrintable(%d) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
 	}
 }
