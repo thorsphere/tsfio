@@ -1,21 +1,23 @@
-// Copyright (c) 2023-2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
+// Required Notice: Copyright (c) 2023-2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
+
 package tsfio_test
 
-// Import standard library packages as well as tserr and tsfio
+// Import packages
 import (
-	"os"      // os
-	"testing" // testing
-	"time"    // time
+	"os"            // Import os to create and inspect fixtures.
+	"path/filepath" // Import filepath to build native fixture paths.
+	"testing"       // Import testing for test-owned fixtures.
+	"time"          // Import time for file modification times.
 
-	"github.com/thorsphere/tserr" // tserr
-	"github.com/thorsphere/tsfio" // tsfio
+	"github.com/thorsphere/tsfio" // Import tsfio for typed fixture paths.
 )
 
 // The testcases use these tokens
 const (
-	testprefix    string          = "tsfio_*"         // mostly used as prefix for temporary files or directories
 	testcase      string          = "test1234"        // test string
 	testcase_unix string          = testcase + "\n"   // test string with a non-printable rune for a new line
 	testcase_win  string          = testcase + "\r\n" // test string with a non-printable rune for a new line in Windows
@@ -26,82 +28,50 @@ const (
 	testRNp       rune            = '\u001F'          // Test non-printable rune
 )
 
-// tmpDir creates a new temporary directory in the default directory for temporary files
-// with the prefix testprefix and a random string to the end. In case of an error
-// the execution stops.
+// tmpDir returns a test-owned temporary directory.
 func tmpDir(t *testing.T) tsfio.Directory {
-	// Panic if t is nil
-	if t == nil {
-		panic("nil pointer")
-	}
-	// Create the temporary directory
-	d, err := os.MkdirTemp("", testprefix)
-	// Stop execution in case of an error
-	if err != nil {
-		t.Fatal(tserr.Op(&tserr.OpArgs{Op: "create temp dir", Fn: d, Err: err}))
-	}
-	// Return the temporary Directory
-	return tsfio.Directory(d)
+	// Attribute failures to the caller.
+	t.Helper()
+	// Register the temporary directory for automatic cleanup.
+	return tsfio.Directory(t.TempDir())
 }
 
-// tmpFile creates a new tmporary file in the default directory for temporary files
-// with the prefix testprefix and a random string to the end. In case of an error
-// the execution stops.
+// tmpFile returns the path to an empty file in a test-owned temporary directory.
 func tmpFile(t *testing.T) tsfio.Filename {
-	// Panic if t is nil
-	if t == nil {
-		panic("nil pointer")
+	// Attribute failures to the caller.
+	t.Helper()
+	// Choose a path within a unique directory.
+	fn := filepath.Join(t.TempDir(), "fixture")
+	// Create the empty fixture without using the library under test.
+	if err := os.WriteFile(fn, nil, 0600); err != nil {
+		// Stop before the caller uses an invalid fixture.
+		t.Fatalf("create temporary file %q: %v", fn, err)
 	}
-	// Create the temporary file
-	f, err := os.CreateTemp("", testprefix)
-	// Stop execution in case of an error
-	if err != nil {
-		t.Fatal(tserr.Op(&tserr.OpArgs{Op: "create temp file", Fn: f.Name(), Err: err}))
-	}
-	// Retrieve the name of the temporary file
-	fn := tsfio.Filename(f.Name())
-	// Close the temporary file
-	if e := f.Close(); e != nil {
-		// The test fails if Close returns an error
-		t.Error(tserr.Op(&tserr.OpArgs{Op: "close temp file", Fn: string(fn), Err: e}))
-	}
-	// Return the temporary Filename
-	return fn
+	// Return the path of the fixture.
+	return tsfio.Filename(fn)
 }
 
-// rm removes file named Filename a or empty directory Directory a. In case of an error
-// execution stops.
+// rm removes the test fixture at a or fails the test.
 func rm[T tsfio.Fio](t *testing.T, a T) {
-	// Panic if t is nil
-	if t == nil {
-		panic("nil pointer")
-	}
-	// Remove file or empty directory
+	// Attribute failures to the caller.
+	t.Helper()
+	// Remove the file or empty directory.
 	if err := os.Remove(string(a)); err != nil {
-		// Stop execution in case of an error
-		t.Fatal(tserr.Op(&tserr.OpArgs{Op: "Remove", Fn: string(a), Err: err}))
+		// Stop if the expected filesystem state could not be established.
+		t.Fatalf("remove fixture %q: %v", a, err)
 	}
 }
 
-// modTime returns the modification time of the file with Filename fn.
-// In case of an error, it stops execution.
+// modTime returns the modification time of fn or fails the test.
 func modTime(t *testing.T, fn tsfio.Filename) time.Time {
-	// Panic if t is nil
-	if t == nil {
-		panic("nil pointer")
-	}
-	// Retrieve the FileInfo structure from fn in fi
+	// Attribute failures to the caller.
+	t.Helper()
+	// Retrieve the timestamp from the filesystem.
 	fi, err := os.Stat(string(fn))
-	// Stop execution in case of an error
+	// Stop if the fixture could not be inspected.
 	if err != nil {
-		t.Fatal(tserr.Op(&tserr.OpArgs{
-			Op:  "Stat",
-			Fn:  string(fn),
-			Err: err,
-		}))
+		t.Fatalf("stat fixture %q: %v", fn, err)
 	}
-	// Retrieve modification time from FileInfo fi
-	t1 := fi.ModTime()
-	// Return the modification time of file with Filename fn
-	return t1
+	// Return the modification time as recorded by the filesystem.
+	return fi.ModTime()
 }
