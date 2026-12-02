@@ -1,27 +1,31 @@
 # tsfio
 
-[![PkgGoDev](https://pkg.go.dev/badge/mod/github.com/thorsphere/tsfio)](https://pkg.go.dev/mod/github.com/thorsphere/tsfio)
+[![Go Reference](https://pkg.go.dev/badge/github.com/thorsphere/tsfio.svg)](https://pkg.go.dev/github.com/thorsphere/tsfio)
 ![GitHub go.mod Go version](https://img.shields.io/github/go-mod/go-version/thorsphere/tsfio)
 ![GitHub release (latest by date)](https://img.shields.io/github/v/release/thorsphere/tsfio)
 ![GitHub Top Language](https://img.shields.io/github/languages/top/thorsphere/tsfio)
 [![CodeFactor](https://www.codefactor.io/repository/github/thorsphere/tsfio/badge)](https://www.codefactor.io/repository/github/thorsphere/tsfio)
 ![OSS Lifecycle](https://img.shields.io/osslifecycle/thorsphere/tsfio)
 
-Go package providing a lightweight, safe API for file input/output operations. tsfio extends the standard library with utility functions for common file operations, test workflows, and string handling—built with security and simplicity in mind.
+`tsfio` is a Go package for common file and directory operations, path validation, golden-file testing, and text normalization. It requires no runtime configuration and has one direct external dependency: [tserr](https://github.com/thorsphere/tserr).
 
-- **Zero-Config**: Use out-of-the-box with sensible defaults, no configuration required
-- **Secure**: System-critical directories and files are blocked on Linux and Windows (see [inval_unix.go](https://github.com/thorsphere/tsfio/blob/main/inval_unix.go) and [inval_win.go](https://github.com/thorsphere/tsfio/blob/main/inval_win.go))
-- **Tested**: Comprehensive unit tests with high code coverage
-- **Minimal Dependencies**: Only requires the [Go Standard Library](https://pkg.go.dev/std) and [tserr](https://github.com/thorsphere/tserr)
+## Installation
+
+Requires Go 1.27 or later. From your Go module, run:
+
+```sh
+go get github.com/thorsphere/tsfio
+```
 
 ## Safety & Defaults
 
-File operations validate paths and return errors for system-critical locations. All file and directory operations use sensible defaults:
+`CheckFile` and `CheckDir` reject empty paths, blocklisted paths, and existing objects of the wrong type. A missing path can pass validation; each operation decides whether the path needs to exist. `ExistsFile` and `ExistsDir` are `os.Stat` probes, not validators: they check neither the object type nor the blocklist and return `false, nil` for missing paths.
 
-- Files are opened with read-write, append, and create flags (os.O_RDWR | os.O_APPEND | os.O_CREATE)
-- File permissions: 0644
-- Directory permissions: 0755
-- All errors are returned in JSON format using [tserr](https://github.com/thorsphere/tserr)
+The [non-Windows](inval_unix.go) and [Windows](inval_win.go) blocklists compare cleaned path strings. They are safeguards, not a sandbox or a guarantee that a path stays within a directory. `Path` also does not enforce containment.
+
+- `OpenFile` uses `os.O_RDWR | os.O_APPEND | os.O_CREATE` and does not create missing parent directories. Use `CreateDir` to create directories and their parents.
+- Creation modes are `0644` for files and `0755` for directories, subject to OS rules.
+- `RemoveFile` and `RemoveDir` return errors for missing paths. `RemoveDir` removes the directory and its contents recursively.
 
 ## API
 
@@ -42,7 +46,7 @@ type Directory string // Path to a directory
 
 ### Validation
 
-All external functions validate input before operating. Validation functions are available:
+Use these functions to validate paths independently of a file operation:
 
 ```go
 func CheckFile(f Filename) error // Validate file paths
@@ -60,7 +64,7 @@ func TouchFile(fn Filename) error                      // Create/update file tim
 func ReadFile(f Filename) ([]byte, error)              // Read file contents
 func RemoveFile(f Filename) error                      // Delete a file
 func ResetFile(fn Filename) error                      // Truncate file to empty
-func ExistsFile(fn Filename) (bool, error)             // Check if file exists
+func ExistsFile(fn Filename) (bool, error)             // Check whether os.Stat finds the path
 func FileSize(fn Filename) (int64, error)              // Get file size in bytes
 ```
 
@@ -68,7 +72,7 @@ func FileSize(fn Filename) (int64, error)              // Get file size in bytes
 
 ```go
 func CreateDir(d Directory) error                      // Create directory (with parents)
-func ExistsDir(dn Directory) (bool, error)             // Check if directory exists
+func ExistsDir(dn Directory) (bool, error)             // Check whether os.Stat finds the path
 func RemoveDir(d Directory) error                      // Remove directory and all its contents
 ```
 
@@ -88,9 +92,11 @@ type Append struct {
 func AppendFile(a *Append) error                       // Append one file to another
 ```
 
+`CopyFile` never overwrites an existing destination. If it fails after creating the destination, it may leave a partial copy. `AppendFile` creates the destination if it is missing.
+
 ### Printable Characters
 
-Filter non-printable characters from strings and runes:
+Check or filter characters using `unicode.IsPrint`. These helpers do not normalize line endings.
 
 ```go
 func Printable(a string) string                        // Remove non-printable runes
@@ -100,7 +106,7 @@ func RuneToPrintable(r rune) string                    // Convert rune to printa
 
 ### Golden Files
 
-Manage reference outputs for regression testing:
+Golden files live at `testdata/<name>.golden` relative to the working directory. `CreateGoldenFile` writes `Testcase.Data` unchanged, replacing existing contents. `EvalGoldenFile` normalizes CRLF and lone CR to LF on both sides before comparing; other whitespace, including trailing spaces and the presence of a final newline, remains significant.
 
 ```go
 type Testcase struct {
@@ -114,7 +120,7 @@ func EvalGoldenFile(tc *Testcase) error                // Compare against golden
 
 ### Line Ending Normalization
 
-Normalize line endings across platforms (CRLF/CR → LF):
+Convert CRLF and lone CR to LF without changing other bytes. `NormNewlinesBytes` rejects nil input and does not modify the input slice.
 
 ```go
 func NormNewlinesBytes(i []byte) ([]byte, error)       // Normalize byte slice
@@ -124,101 +130,85 @@ func NormNewlinesStr(i string) string                  // Normalize string
 ## Path Helpers
 
 ```go
-func Sprintf[T Fio](f string, a ...any) T          		// Sprintf for file and directory paths
-func Path(d Directory, f Filename) (Filename, error) 	// Join directory and filename
+func Sprintf[T Fio](f string, a ...any) T              // Format a path without validating it
+func Path(d Directory, f Filename) (Filename, error)   // Validate both inputs and the joined path
 ```
 
 ## Blocked Path Inspection
 
 ```go
-func InvalDir() []Directory  							// List of blocked directories
-func InvalFile() []Filename  							// List of blocked filenames
+func InvalDir() []Directory                            // Return a copy of the blocked directories
+func InvalFile() []Filename                            // Return a copy of the blocked filenames
 ```
 
 ## Quick Start
+
+`WriteStr` creates a missing file and appends to an existing one. This example writes twice, reads the result, and removes its temporary directory:
 
 ```go
 package main
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/thorsphere/tsfio"
 )
 
 func main() {
-	// Create temporary test files
-	f1, _ := os.CreateTemp("", "foo")
-	fn1 := tsfio.Filename(f1.Name())
-	defer f1.Close()
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
 
-	f2, _ := os.CreateTemp("", "foo")
-	fn2 := tsfio.Filename(f2.Name())
-	defer f2.Close()
+func run() (err error) {
+	dir, err := os.MkdirTemp("", "tsfio-example-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, os.RemoveAll(dir))
+	}()
 
-	// Remove and check if file exists
-	tsfio.RemoveFile(fn1)
-	exists, _ := tsfio.ExistsFile(fn1)
-	fmt.Println(exists) // false
-
-	// Create (touch) a file
-	tsfio.TouchFile(fn1)
-	exists, _ = tsfio.ExistsFile(fn1)
-	fmt.Println(exists) // true
-
-	// Append strings to file
-	tsfio.WriteStr(fn1, "foo")
-	tsfio.WriteStr(fn1, "foo")
-	data, _ := tsfio.ReadFile(fn1)
-	fmt.Println(string(data)) // foofoo
-
-	// Append one file to another
-	tsfio.WriteStr(fn2, "foo")
-	tsfio.AppendFile(&tsfio.Append{FileA: fn1, FileI: fn2})
-	data, _ = tsfio.ReadFile(fn1)
-	fmt.Println(string(data)) // foofoofoo
-
-	// Get file size
-	size, _ := tsfio.FileSize(fn1)
-	fmt.Println(size) // 9
-
-	// Overwrite file with single string
-	tsfio.WriteSingleStr(fn1, "foo")
-	data, _ = tsfio.ReadFile(fn1)
-	fmt.Println(string(data)) // foo
-
-	// Reset (truncate) file
-	tsfio.ResetFile(fn1)
-	data, _ = tsfio.ReadFile(fn1)
-	fmt.Println(string(data)) // (empty)
+	file := tsfio.Filename(filepath.Join(dir, "message.txt"))
+	if err := tsfio.WriteStr(file, "Hello, "); err != nil {
+		return err
+	}
+	if err := tsfio.WriteStr(file, "world!"); err != nil {
+		return err
+	}
+	data, err := tsfio.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Println(string(data)) // Hello, world!
+	return err
 }
 ```
 
-[Try on Go Playground](https://go.dev/play/p/NHvbqw1L3J1)
+---
 
 ## Documentation & Resources
 
 - [Go Package Documentation](https://pkg.go.dev/github.com/thorsphere/tsfio) — Complete API reference
 - [Open Source Insights](https://deps.dev/go/github.com%2Fthorsphere%2Ftsfio) — Dependency analysis
 
+---
+
 ## ⚖️ License & Commercial Usage
 
-Copyright (c) 2023-2026 thorsphere. All rights reserved.
+Required Notice: Copyright (c) 2023-2026 thorsphere (https://thorsphere.com)
 
-This project is licensed under the **Functional Source License v1.1 (FSL-1.1-ALv2)**. 
-
-* The use, modification, and redistribution of this Go package is completely free for private, educational, non-commercial, and internal purposes. 
-* If you are a company or institution looking to use this package in a commercial product, service, or business environment, you must secure a commercial license.
-* Each version of this software automatically converts to the fully open-source Apache License, Version 2.0 on the second anniversary of its release.
-
-For full details, please see the [LICENSE](LICENSE.md) file.
+This project is publicly available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md) (`PolyForm-Noncommercial-1.0.0`). That license permits noncommercial purposes and certain uses by qualifying organizations. If your intended use is not permitted by the public license, contact thorsphere for a separate license.
 
 ### 💼 Commercial Licensing & Inquiries
 
-To purchase a commercial license or discuss support options, please reach out directly:
+To purchase a commercial license or discuss custom terms, please reach out directly:
 
-* 📩 **Contact:** business at thorsphere dot com
-* 💬 **Response Time:** Usually within a couple of business days.
+- 📩 **Contact:** business at thorsphere dot com
+- 💬 **Response Time:** Usually within a couple of business days.
 
 *Please include your company name and a brief overview of your use case so I can provide the right licensing details.*
