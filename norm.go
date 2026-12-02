@@ -1,40 +1,52 @@
-// Copyright (c) 2023-2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
+// Required Notice: Copyright (c) 2023-2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
+
 package tsfio
 
-// Import go standard packages and tserr
+// Import packages
 import (
-	"bytes"   // bytes
-	"strings" // strings
+	"bytes"   // Replace byte sequences.
+	"strings" // Replace string sequences.
 
-	"github.com/thorsphere/tserr" // tserr
+	"github.com/thorsphere/tserr" // Construct validation errors.
 )
 
-// NormNewlinesBytes normalizes new lines in the byte slice i. New lines are normalized to the Unix representation of a new line as line feed LF (0x0A).
-// Therefore, Windows new lines CR LF (0x0D 0x0A) are replaced by Unix new lines LF (0x0A). Also, Mac new lines CR (0x0D) are replaced by Unix new lines LF (0x0A).
-// It returns a normalized copy of i. If i is nil, it returns an error.
+// NormNewlinesBytes returns a copy of i with CRLF and lone CR replaced by LF.
+// It preserves all other bytes. If i is nil, it returns nil and an error;
+// if i is non-nil but empty, it returns nil without an error.
 func NormNewlinesBytes(i []byte) ([]byte, error) {
-	// Return nil and an error, if i is nil
+	// Reject nil input while allowing a non-nil empty slice.
 	if i == nil {
+		// Return no output for nil input.
 		return nil, tserr.NilPtr()
 	}
-	// Windows new lines CR LF (0x0D 0x0A) are replaced by Unix new lines LF (0x0A).
-	i = bytes.ReplaceAll(i, []byte("\r\n"), []byte("\n"))
-	// Mac new lines CR (0x0D) are replaced by Unix new lines LF (0x0A).
-	i = bytes.ReplaceAll(i, []byte("\r"), []byte("\n")) // MAC
-	// Return the normalized copy of i.
-	return i, nil
+	// Preserve the nil result for a non-nil empty slice.
+	if len(i) == 0 {
+		// Return no output and no error for empty input.
+		return nil, nil
+	}
+	// Collapse CRLF pairs into a new slice, even if no pairs are present.
+	o := bytes.ReplaceAll(i, []byte("\r\n"), []byte("\n"))
+	// Scan the copy for lone CR bytes.
+	for j, b := range o {
+		// Leave every byte other than CR unchanged.
+		if b == '\r' {
+			// Replace CR in place without allocating a second slice.
+			o[j] = '\n'
+		}
+	}
+	// Return the normalized copy.
+	return o, nil
 }
 
-// NormNewlinesStr normalizes new lines in the string i. New lines are normalized to the Unix representation of a new line as line feed LF (0x0A).
-// Therefore, Windows new lines CR LF (0x0D 0x0A) are replaced by Unix new lines LF (0x0A). Also, Mac new lines CR (0x0D) are replaced by Unix new lines LF (0x0A).
-// It returns a normalized copy of i.
+// NormNewlinesStr returns i with CRLF and lone CR replaced by LF.
+// It preserves all other bytes.
 func NormNewlinesStr(i string) string {
-	// Windows new lines CR LF (0x0D 0x0A) are replaced by Unix new lines LF (0x0A).
+	// Collapse CRLF pairs before replacing lone CR bytes.
 	i = strings.ReplaceAll(i, "\r\n", "\n")
-	// Mac new lines CR (0x0D) are replaced by Unix new lines LF (0x0A).
-	i = strings.ReplaceAll(i, "\r", "\n")
-	// Return the normalized copy of i.
-	return i
+	// Return the result with lone CR bytes replaced by LF.
+	return strings.ReplaceAll(i, "\r", "\n")
 }
