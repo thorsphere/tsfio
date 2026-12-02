@@ -47,8 +47,8 @@ import (
 // The constants define the default open flags and creation modes.
 const (
 	flags int         = os.O_APPEND | os.O_CREATE | os.O_RDWR // Open for read, append, and creation.
-	fperm fs.FileMode = 0644                                 // Default permissions for new files.
-	dperm fs.FileMode = 0755                                 // Default permissions for new directories.
+	fperm fs.FileMode = 0644                                  // Default permissions for new files.
+	dperm fs.FileMode = 0755                                  // Default permissions for new directories.
 )
 
 // OpenFile opens the named file fn with default flags and permission bits. If the file does
