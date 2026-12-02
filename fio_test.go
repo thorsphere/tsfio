@@ -1,18 +1,21 @@
-// Copyright (c) 2023-2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
+// Required Notice: Copyright (c) 2023-2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
+
 package tsfio_test
 
-// Import standard library packages as well as tserr and tsfio
+// Import packages
 import (
-	"fmt"           // fmt
-	"os"            // os
-	"path/filepath" // filepath
-	"testing"       // testing
-	"time"          // time
+	"fmt"           // Import fmt to format test diagnostics.
+	"os"            // Import os to manage and inspect fixtures.
+	"path/filepath" // Import filepath to build native fixture paths.
+	"testing"       // Import testing to define tests.
+	"time"          // Import time to set a known fixture timestamp.
 
-	"github.com/thorsphere/tserr" // tserr
-	"github.com/thorsphere/tsfio" // tsfio
+	"github.com/thorsphere/tserr" // Import tserr to construct test diagnostics.
+	"github.com/thorsphere/tsfio" // Import tsfio as the package under test.
 )
 
 // TestOpenFile1 tests OpenFile to open an existing temporary
@@ -32,26 +35,25 @@ func TestOpenFile2(t *testing.T) {
 // TestOpenFile3 tests OpenFile for a provided file name in a not existing directory.
 // The test fails if OpenFile does not return an error.
 func TestOpenFile3(t *testing.T) {
-	// Retrieve a temporary directory
-	dn := tmpDir(t)
-	// Remove the temporary directory
-	rm(t, dn)
-	// Retrieve a temporary file
-	fn := tmpFile(t)
-	// Remove the temporary file
-	rm(t, fn)
-	// Create a file name with the temporary directory and temporary file name
-	fn = tsfio.Filename(filepath.Base(string(fn)))
-	n, e := tsfio.Path(dn, fn)
-	// The test fails if Path returns an error
-	if e != nil {
-		t.Error(tserr.Op(&tserr.OpArgs{Op: "Path", Fn: string(dn) + string(fn), Err: e}))
+	// Build a file path under a deliberately absent parent.
+	parent := filepath.Join(t.TempDir(), "missing")
+	// Select the file suffix within the missing parent.
+	fn := tsfio.Filename(filepath.Join(parent, "fixture"))
+	// Opening the file must not succeed or return an open handle.
+	if f, err := tsfio.OpenFile(fn); f != nil || err == nil {
+		// Close any unexpected handle before reporting failure.
+		if f != nil {
+			// Report a close failure as well.
+			if closeErr := f.Close(); closeErr != nil {
+				t.Errorf("close unexpectedly opened file: %v", closeErr)
+			}
+		}
+		// Stop if OpenFile did not reject the missing parent.
+		t.Fatalf("OpenFile(%q) = %v, %v; want nil and an error", fn, f, err)
 	}
-	// Try to open the created file name
-	_, e = tsfio.OpenFile(n)
-	// The test fails if OpenFile does not return an error
-	if e == nil {
-		t.Error(tserr.NilFailed("OpenFile"))
+	// Make sure a failing OpenFile did not create the parent directory.
+	if _, err := os.Stat(parent); !os.IsNotExist(err) {
+		t.Errorf("stat parent: %v; want a missing path", err)
 	}
 }
 
@@ -202,8 +204,11 @@ func TestCloseFileErr(t *testing.T) {
 			Err: e,
 		}))
 	}
-	// Close f
-	f.Close()
+	// Ensure the first close succeeds before testing a second close.
+	if err := f.Close(); err != nil {
+		// Stop if the fixture is not in the expected state.
+		t.Fatalf("close fixture %q: %v", fn, err)
+	}
 	// Close file f using CloseFile
 	if err := tsfio.CloseFile(f); err == nil {
 		// If CloseFile returns nil, the test fails
@@ -312,64 +317,51 @@ func TestTouchFileEmpty(t *testing.T) {
 	}
 }
 
-// TestTouchFile1 tests TouchFile to touch an existing temporary
-// file. If TouchFile returns an error or if the modification time
-// of the temporary file is not later than before, the test fails.
-func TestTouchFile1(t *testing.T) {
-	testTouchFile(t, false)
-}
-
-// TestTouchFile2 tests TouchFile to touch a temporary
-// file which was created and removed. If TouchFile returns
-// an error or if the modification time of the temporary file
-// is not later than before, the test fails.
-func TestTouchFile2(t *testing.T) {
-	testTouchFile(t, true)
-}
-
-// testTouchFile is called by Test functions to test TouchFile. If r is true,
-// TouchFile opens a non-existing, new temporary file. If r is false,
-// TouchFile opens a temporary file, which was created and removed.
-// If TouchFile returns an error or if the modification time of the temporary file
-// is not later than before, the test fails.
-func testTouchFile(t *testing.T, r bool) {
-	// Panic if t is nil
-	if t == nil {
-		panic("nil pointer")
+// TestTouchFile verifies that TouchFile preserves existing content and creates missing files.
+func TestTouchFile(t *testing.T) {
+	// Exercise both the update and creation paths.
+	for _, name := range []string{"existing", "missing"} {
+		// Isolate each fixture in its own subtest.
+		t.Run(name, func(t *testing.T) {
+			// Start with a path that does not exist.
+			fn := tsfio.Filename(filepath.Join(t.TempDir(), "fixture"))
+			// Use a timestamp far enough in the past to avoid clock-resolution assumptions.
+			before := time.Now().Add(-24 * time.Hour)
+			// Expect a newly created file to be empty.
+			want := ""
+			// Seed the update case with nonempty content and an old timestamp.
+			if name == "existing" {
+				// Expect the original content to be preserved.
+				want = testcase
+				// Write the fixture independently of tsfio.
+				if err := os.WriteFile(string(fn), []byte(want), 0600); err != nil {
+					// Stop if the file could not be seeded.
+					t.Fatalf("write fixture: %v", err)
+				}
+				// Backdate the fixture rather than waiting for the clock to advance.
+				if err := os.Chtimes(string(fn), before, before); err != nil {
+					// Stop if the fixture could not be backdated.
+					t.Fatalf("backdate fixture: %v", err)
+				}
+				// Compare against the timestamp actually stored by the filesystem.
+				before = modTime(t, fn)
+			}
+			// Touch the fixture and stop if the operation fails.
+			if err := tsfio.TouchFile(fn); err != nil {
+				t.Fatalf("TouchFile(%q): %v", fn, err)
+			}
+			// Verify that the touched file has a later modification time.
+			if after := modTime(t, fn); !after.After(before) {
+				t.Errorf("modification time = %v, want later than %v", after, before)
+			}
+			// Read the result independently of tsfio.
+			got, err := os.ReadFile(string(fn))
+			// Verify content preservation or empty-file creation.
+			if err != nil || string(got) != want {
+				t.Errorf("read touched file = %q, %v; want %q, nil", got, err, want)
+			}
+		})
 	}
-	// Create temporary file fn
-	fn := tmpFile(t)
-	// Retrieve modification time of fn in t1
-	t1 := modTime(t, fn)
-	// Remove fn if r is true
-	if r {
-		rm(t, fn)
-	}
-	// Pause for at least one second
-	time.Sleep(time.Second)
-	// Touch file fn
-	if e := tsfio.TouchFile(fn); e != nil {
-		// If TouchFile returns an error, the test fails
-		t.Error(tserr.Op(&tserr.OpArgs{
-			Op:  "TouchFile",
-			Fn:  string(fn),
-			Err: e,
-		}))
-	}
-	// Retrieve modification time of fn in t2
-	t2 := modTime(t, fn)
-	// Calculate duration d = t2 - t1
-	d := t2.Sub(t1)
-	// If rounded d is smaller than a second, the test fails
-	if d.Round(time.Second) < time.Second {
-		t.Error(tserr.Higher(&tserr.HigherArgs{
-			Var:        "t2 - t1",
-			Actual:     int64(d),
-			LowerBound: int64(time.Second),
-		}))
-	}
-	// Remove file fn
-	rm(t, fn)
 }
 
 // TestReadFile tests ReadFile to read from a temporary file. If the returned
@@ -571,31 +563,56 @@ func TestCopyFile(t *testing.T) {
 	}
 }
 
-// TestCopyFileDstExists tests CopyFile to return an error if the destination file already exists.
+// TestCopyFileDstExists verifies that CopyFile rejects existing destination entries.
 func TestCopyFileDstExists(t *testing.T) {
-	// Create a temporary file as source file
-	fnSrc := tmpFile(t)
-	// Write the testcase string to the source file
-	if e := tsfio.WriteStr(fnSrc, testcase); e != nil {
-		// If WriteStr returns an error, the test fails
-		t.Error(tserr.Op(&tserr.OpArgs{
-			Op:  fmt.Sprintf("WriteStr %v to file", testcase),
-			Fn:  string(fnSrc),
-			Err: e,
-		}))
+	// Exercise both ordinary files and entries without an existing referent.
+	for _, name := range []string{"regular file", "dangling symlink"} {
+		// Give each destination its own fixture directory.
+		t.Run(name, func(t *testing.T) {
+			// Build test-owned paths for the source, destination, and optional link target.
+			dir := t.TempDir()
+			// Select the fixture names within dir.
+			src, dst, target := filepath.Join(dir, "src"), filepath.Join(dir, "dst"), filepath.Join(dir, "target")
+			// Seed the source independently of tsfio.
+			if err := os.WriteFile(src, []byte(testcase), 0600); err != nil {
+				t.Fatalf("write source fixture: %v", err)
+			}
+			// Use different content so an unintended write is detectable.
+			const original = "preserve this"
+			// Seed the destination with either an existing file or a dangling link.
+			if name == "regular file" {
+				// Write the bytes that should remain unchanged.
+				if err := os.WriteFile(dst, []byte(original), 0600); err != nil {
+					t.Fatalf("write destination fixture: %v", err)
+				}
+			} else if err := os.Symlink(target, dst); err != nil {
+				// Skip on systems where the test process cannot create symlinks.
+				t.Skipf("create dangling symlink: %v", err)
+			}
+			// Require the copy to reject the existing entry.
+			if err := tsfio.CopyFile(&tsfio.Copy{Src: tsfio.Filename(src), Dst: tsfio.Filename(dst)}); err == nil {
+				t.Error("CopyFile accepted an existing destination")
+			}
+			// Verify the ordinary destination contents were not changed.
+			if name == "regular file" {
+				// Read the destination independently of tsfio.
+				got, err := os.ReadFile(dst)
+				// Compare the bytes to the original fixture.
+				if err != nil || string(got) != original {
+					t.Errorf("read destination = %q, %v; want %q, nil", got, err, original)
+				}
+			} else {
+				// Verify the destination still points to the original target.
+				if got, err := os.Readlink(dst); err != nil || got != target {
+					t.Errorf("read destination link = %q, %v; want %q, nil", got, err, target)
+				}
+				// Verify the copy did not create the link target.
+				if _, err := os.Lstat(target); !os.IsNotExist(err) {
+					t.Errorf("stat link target: %v; want a missing path", err)
+				}
+			}
+		})
 	}
-
-	// Create a temporary file as destination file
-	fnDst := tmpFile(t)
-
-	// Copy the source file to the destination file using CopyFile
-	if e := tsfio.CopyFile(&tsfio.Copy{Src: fnSrc, Dst: fnDst}); e == nil {
-		t.Error(tserr.NilFailed("CopyFile"))
-	}
-
-	// Remove the source and destination files
-	rm(t, fnSrc)
-	rm(t, fnDst)
 }
 
 // TestAppendFile tests AppendFile to append a temporary file to another temporary file.
@@ -657,11 +674,41 @@ func TestExistsFileEmpty(t *testing.T) {
 // TestExistsDirEmpty tests ExistsDir to return an error for an empty string as directory.
 // If ExistsDir returns the error to be nil, the test fails.
 func TestExistsDirEmpty(t *testing.T) {
-	// Call ExistsFile for an empty string as filename
+	// Call ExistsDir for an empty directory name.
 	_, e := tsfio.ExistsDir("")
-	// If ExistsFile returns the error to be nil, the test fails
+	// Fail if ExistsDir accepts the empty name.
 	if e == nil {
-		t.Error(tserr.NilFailed("ExistsFile"))
+		t.Error(tserr.NilFailed("ExistsDir"))
+	}
+}
+
+// TestExistsDoesNotCheckType verifies that existence checks are not path validators.
+func TestExistsDoesNotCheckType(t *testing.T) {
+	// Define the mismatched input types to check.
+	cases := []struct {
+		name  string                         // The case name.
+		check func(*testing.T) (bool, error) // The existence check with a mismatched fixture.
+	}{
+		{"directory passed to ExistsFile", func(t *testing.T) (bool, error) {
+			// A directory still exists when passed as a Filename.
+			return tsfio.ExistsFile(tsfio.Filename(tmpDir(t)))
+		}},
+		{"file passed to ExistsDir", func(t *testing.T) (bool, error) {
+			// A file still exists when passed as a Directory.
+			return tsfio.ExistsDir(tsfio.Directory(tmpFile(t)))
+		}},
+	}
+	// Verify both public existence checks.
+	for _, tc := range cases {
+		// Give each check its own test-owned fixture.
+		t.Run(tc.name, func(t *testing.T) {
+			// Call the existence check for the mismatched path.
+			got, err := tc.check(t)
+			// Require a successful existence check regardless of type.
+			if !got || err != nil {
+				t.Errorf("existence check = %t, %v; want true, nil", got, err)
+			}
+		})
 	}
 }
 
@@ -803,8 +850,11 @@ func TestRemoveDir1(t *testing.T) {
 	dn := tmpDir(t)
 	// Move a temporary file into dn to ensure that dn is not empty.
 	fn := tmpFile(t)
-	// Move fn into dn with os.Rename
-	os.Rename(string(fn), filepath.Join(string(dn), filepath.Base(string(fn))))
+	// Move fn into dn and stop if the recursive-removal fixture cannot be created.
+	if err := os.Rename(string(fn), filepath.Join(string(dn), filepath.Base(string(fn)))); err != nil {
+		// Report the failed setup rather than testing an empty directory.
+		t.Fatalf("move fixture into directory: %v", err)
+	}
 	// Remove dn with RemoveDir
 	if e := tsfio.RemoveDir(dn); e != nil {
 		// If RemoveDir returns an error, the test fails
