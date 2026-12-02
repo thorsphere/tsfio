@@ -1,86 +1,82 @@
-// Copyright (c) 2023-2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
+// Required Notice: Copyright (c) 2023-2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
+
 package tsfio_test
 
-// Import standard library packages as well as tserr and tsfio
+// Import packages
 import (
-	"bytes"   // bytes
-	"testing" // testing
+	"testing" // Run normalization tests.
 
-	"github.com/thorsphere/tserr" // tserr
-	"github.com/thorsphere/tsfio" // tsfio
+	"github.com/thorsphere/tsfio" // Test the public normalization functions.
 )
 
-// testNormByte tests NormNewlinesBytes to return normalized new lines for input string i with name n. New lines are expected to be normalized
-// to the Unix representation of a new line as line feed LF (0x0A). The function is intended to be used with variables testcase_{unix, win, mac}.
-// If the normalized string does not equal ref, the test fails.
-func testNormByte(i []byte, n, ref string, t *testing.T) {
-	// Panic if t is nil
-	if t == nil {
-		panic(tserr.NilPtr())
-	}
-	// Convert ref to a byte slice
-	w := []byte(ref)
-	// Retrieve normalized byte slice for i
-	test, err := tsfio.NormNewlinesBytes(i)
-	// The test fails if NormNewlinesBytes returns an error
-	if err != nil {
-		t.Error(tserr.Op(&tserr.OpArgs{Op: "NormNewlinesBytes", Fn: n, Err: err}))
-	}
-	// The test fails if the retrieved normalized byte slice does not equal ref
-	if !bytes.Equal(test, w) {
-		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: n, Actual: string(test), Want: ref}))
+// TestNormNewlines verifies that both normalizers preserve non-newline bytes and
+// that NormNewlinesBytes returns an independent slice without changing its input.
+func TestNormNewlines(t *testing.T) {
+	// Cover individual and mixed line endings, including adjacent and trailing CR.
+	for _, tc := range []struct {
+		name    string // The subtest name.
+		input   string // The original bytes, represented as a string.
+		want    string // The expected normalized bytes, represented as a string.
+		wantNil bool   // Whether the byte result should be nil.
+	}{
+		{name: "empty", wantNil: true},
+		{name: "LF", input: "a\nb\n", want: "a\nb\n"},
+		{name: "CRLF", input: "a\r\nb\r\n", want: "a\nb\n"},
+		{name: "CR", input: "a\rb\r", want: "a\nb\n"},
+		{name: "mixed", input: "a\r\r\nb\n\rc\r", want: "a\n\nb\n\nc\n"},
+		{name: "other bytes", input: " \t café\u2028\x00\xff\r\nend \t", want: " \t café\u2028\x00\xff\nend \t"},
+	} {
+		// Run both normalizers against the same expected output.
+		t.Run(tc.name, func(t *testing.T) {
+			// Compare the normalized string byte for byte.
+			if got := tsfio.NormNewlinesStr(tc.input); got != tc.want {
+				// Quote the strings so differences in whitespace are visible.
+				t.Errorf("NormNewlinesStr(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+			// Convert the input to a writable, non-nil slice, even for an empty string.
+			input := []byte(tc.input)
+			// Normalize the byte slice.
+			got, err := tsfio.NormNewlinesBytes(input)
+			// Check the error and distinguish a nil result from an empty slice.
+			if err != nil || (got == nil) != tc.wantNil {
+				// Stop before testing the contents of an unexpected result.
+				t.Fatalf("NormNewlinesBytes(%q) = %#v, %v; want nil result: %t, and no error", tc.input, got, err, tc.wantNil)
+			}
+			// Compare the normalized output byte for byte.
+			if string(got) != tc.want {
+				// Quote the slices so differences in whitespace are visible.
+				t.Errorf("NormNewlinesBytes(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+			// Verify that normalization itself did not modify the input.
+			if string(input) != tc.input {
+				// Report the original and modified bytes.
+				t.Fatalf("NormNewlinesBytes modified input: got %q, want %q", input, tc.input)
+			}
+			// Mutate any non-empty output to check for shared storage.
+			if len(got) != 0 {
+				// Flip all bits to guarantee the byte changes.
+				got[0] = ^got[0]
+				// Detect a change to the input through the result.
+				if string(input) != tc.input {
+					// Report that the slices share storage.
+					t.Error("NormNewlinesBytes result aliases input")
+				}
+			}
+		})
 	}
 }
 
-// testNormStr tests NormNewlinesStr to return normalized new lines for input string i with name n. New lines are expected to be normalized
-// to the Unix representation of a new line as line feed LF (0x0A). The function is intended to be used with variables testcase_{unix, win, mac}.
-// If the normalized string does not equal ref, the test fails.
-func testNormStr(i, n, ref string, t *testing.T) {
-	// Panic if t is nil
-	if t == nil {
-		panic(tserr.NilPtr())
-	}
-	// Retrieve normalized string from i
-	test := tsfio.NormNewlinesStr(i)
-	// The test fails if the retrieved normalized string does not equal ref
-	if test != ref {
-		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: n, Actual: test, Want: ref}))
-	}
-}
-
-// TestNormByte tests NormNewlinesBytes to return normalized new lines for input byte slices with Unix, Windows and Mac line endings. New lines are expected to be normalized
-// to the Unix representation of a new line as line feed LF (0x0A). The function is intended to be used with variables testcase_{unix, win, mac}.
-// If the normalized byte slice does not equal testcase_unix, the test fails.
-func TestNormByte(t *testing.T) {
-	// Testcase with Unix line ending
-	testNormByte([]byte(testcase_unix), "testcase_unix", testcase_unix, t)
-	// Testcase with Windows line ending
-	testNormByte([]byte(testcase_win), "testcase_win", testcase_unix, t)
-	// Testcase with Mac line ending
-	testNormByte([]byte(testcase_mac), "testcase_mac", testcase_unix, t)
-}
-
-// TestNormStr tests NormNewlinesStr to return normalized new lines for input strings with Unix, Windows and Mac line endings. New lines are expected to be normalized
-// to the Unix representation of a new line as line feed LF (0x0A). The function is intended to be used with variables testcase_{unix, win, mac}.
-// If the normalized string does not equal testcase_unix, the test fails.
-func TestNormStr(t *testing.T) {
-	// Testcase with Unix line ending
-	testNormStr(testcase_unix, "testcase_unix", testcase_unix, t)
-	// Testcase with Windows line ending
-	testNormStr(testcase_win, "testcase_win", testcase_unix, t)
-	// Testcase with Mac line ending
-	testNormStr(testcase_mac, "testcase_mac", testcase_unix, t)
-}
-
-// TestNormByteNil tests NormNewlinesBytes to return an error in case the input byte slice is nil.
-// The test fails, if NormNewlinesBytes returns nil instead of an error.
-func TestNormByteNil(t *testing.T) {
-	// Retrieve o and err from NormNewlinesBytes in case i is nil
-	o, err := tsfio.NormNewlinesBytes(nil)
-	// The test fails if NormNewlinesBytes returns nil instead of an error or an output o which is not nil.
-	if (err == nil) || (o != nil) {
-		t.Error(tserr.NilFailed("NormNewlinesBytes"))
+// TestNormNewlinesBytesNil verifies that a nil input produces no output and an error.
+func TestNormNewlinesBytesNil(t *testing.T) {
+	// Call the normalizer with a nil slice.
+	got, err := tsfio.NormNewlinesBytes(nil)
+	// Check both results of nil-input validation.
+	if got != nil || err == nil {
+		// Report both results to distinguish output and error failures.
+		t.Errorf("NormNewlinesBytes(nil) = %#v, %v; want nil output and an error", got, err)
 	}
 }
