@@ -1,45 +1,111 @@
-// Copyright (c) 2023-2026 thorsphere.
-// All Rights Reserved. Use is governed by the Functional Source License v1.1
-// (FSL-1.1-ALv2) that can be found in the LICENSE file.
+// Required Notice: Copyright (c) 2023-2026 thorsphere (https://thorsphere.com)
+//
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Use is governed by the PolyForm Noncommercial License 1.0.0 that can be
+// found in the LICENSE.md file. Any use not permitted by the license requires a separate license.
+
 package tsfio_test
 
-// Import standard library packages as well as tserr and tsfio
+// Import packages
 import (
-	"fmt" // fmt
-	"os"  // os
-	"path/filepath"
-	"slices"
-	"testing" // testing
+	"fmt"           // Import fmt to format diagnostic messages.
+	"os"            // Import os to inspect paths and create fixtures.
+	"path/filepath" // Import filepath to construct native paths.
+	"runtime"       // Import runtime to select Windows-specific cases.
+	"slices"        // Import slices to compare blocklist copies.
+	"testing"       // Import testing to run unit tests.
 
-	"github.com/thorsphere/tserr" // tserr
-	"github.com/thorsphere/tsfio" // tsfio
+	"github.com/thorsphere/tserr" // Import tserr to identify validation errors.
+	"github.com/thorsphere/tsfio" // Import tsfio to exercise its public API.
 )
 
-// TestBlockedDir tests if CheckFile returns an error for all
-// blocked directories in invalDir. If it returns nil for
-// a blocked directory, the test fails.
+// TestBlockedDir verifies that both validators reject blocked directories and
+// their descendants, but allow paths that merely share a name prefix.
 func TestBlockedDir(t *testing.T) {
-	// Iterate test over all directories in invalDir
+	// Define the directory cases to run against each blocklist entry.
+	cases := []struct {
+		name   string // The subtest name.
+		suffix string // The text appended to the blocked directory.
+		block  bool   // Whether the path must be rejected.
+	}{
+		{name: "exact", block: true},
+		{name: "descendant", suffix: string(filepath.Separator) + "tsfio-validation-probe", block: true},
+		{name: "sibling-prefix", suffix: "-tsfio-validation-probe"},
+	}
+	// Exercise all platform-specific blocked directories without changing them.
 	for _, d := range tsfio.InvalDir() {
-		// Create test Filename p containing the blocked directory
-		p := tsfio.Filename(d) + tsfio.Filename(os.PathSeparator) + testfile
-		// If CheckFile returns nil, then the test fails
-		if tsfio.CheckFile(p) == nil {
-			t.Error(tserr.NilFailed(fmt.Sprintf("CheckFile of %v", d)))
+		// Check each match and non-match independently.
+		for _, tc := range cases {
+			// Identify the directory and comparison case in test output.
+			t.Run(string(d)+"/"+tc.name, func(t *testing.T) {
+				// Preserve the spelling under test rather than cleaning it here.
+				path := string(d) + tc.suffix
+				// Verify file validation against the same lexical rules.
+				assertBlockedPath(t, "CheckFile", path, string(d), tc.block, tsfio.CheckFile(tsfio.Filename(path)))
+				// Verify directory validation against the same lexical rules.
+				assertBlockedPath(t, "CheckDir", path, string(d), tc.block, tsfio.CheckDir(tsfio.Directory(path)))
+			})
 		}
 	}
 }
 
-// TestBlockedFile tests if CheckFile returns an error for all
-// blocked files in invalFile. If it returns nil for a blocked
-// file, the test fails.
-func TestBlockedFile(t *testing.T) {
-	// Iterate test over all files in invalFile
-	for _, d := range tsfio.InvalFile() {
-		// If CheckFile returns nil, then the test fails
-		if tsfio.CheckFile(d) == nil {
-			t.Error(tserr.NilFailed(fmt.Sprintf("CheckFile of %v", d)))
+// assertBlockedPath checks that err reflects the expected blocklist decision.
+func assertBlockedPath(t *testing.T, op, path, blocked string, wantBlocked bool, err error) {
+	// Attribute failures to the validator call under test.
+	t.Helper()
+	// A nonblocked probe should pass validation.
+	if !wantBlocked {
+		// Reject any error for a path expected to pass.
+		if err != nil {
+			// Include the validator and path in the failure.
+			t.Errorf("%s(%q) = %v, want nil", op, path, err)
 		}
+		// No forbidden error is expected in this case.
+		return
+	}
+	// Build the expected error to distinguish a blocklist match from a stat or type error.
+	want := tserr.Forbidden(blocked)
+	// Require the blocklist error for blocked paths.
+	if err == nil || err.Error() != want.Error() {
+		// Include the validator and both errors in the failure.
+		t.Errorf("%s(%q) = %v, want %v", op, path, err, want)
+	}
+}
+
+// TestBlockedFile verifies that both validators reject every exact blocklist match.
+func TestBlockedFile(t *testing.T) {
+	// Iterate over the platform's exact-match blocklist.
+	for _, f := range tsfio.InvalFile() {
+		// Verify rejection even when the path may not exist.
+		assertBlockedPath(t, "CheckFile", string(f), string(f), true, tsfio.CheckFile(f))
+		// Verify that directory validation also honors the exact-match list.
+		assertBlockedPath(t, "CheckDir", string(f), string(f), true, tsfio.CheckDir(tsfio.Directory(f)))
+	}
+}
+
+// TestWindowsBlocklistCase verifies that Windows blocklist comparisons ignore case.
+func TestWindowsBlocklistCase(t *testing.T) {
+	// Skip case-insensitive checks on other platforms.
+	if runtime.GOOS != "windows" {
+		// Only Windows uses case-insensitive blocklist matching.
+		t.Skip("Windows blocklist comparison")
+	}
+	// Define cases for both blocklist comparison rules.
+	cases := []struct {
+		name    string         // The subtest name.
+		path    tsfio.Filename // The input path with changed casing.
+		blocked string         // The path named in the expected error.
+	}{
+		{name: "exact filename", path: `c:/pRoGrAm FiLeS`, blocked: `c:/pRoGrAm FiLeS`},
+		{name: "directory descendant", path: `c:/wInDoWs/sYsTeM32/tsfio-validation-probe`, blocked: `C:\Windows\System32`},
+	}
+	// Check each spelling independently.
+	for _, tc := range cases {
+		// Use the subtest name to identify which comparison failed.
+		t.Run(tc.name, func(t *testing.T) {
+			// Verify blocklist rejection rather than an unrelated filesystem error.
+			assertBlockedPath(t, "CheckFile", string(tc.path), tc.blocked, true, tsfio.CheckFile(tc.path))
+		})
 	}
 }
 
@@ -250,6 +316,34 @@ func TestJoin(t *testing.T) {
 	// The test fails if the result of Path in p does not equal the expected result
 	if p != r {
 		t.Error(tserr.EqualStr(&tserr.EqualStrArgs{Var: "p", Actual: string(p), Want: string(r)}))
+	}
+}
+
+// TestPathJoinedType verifies that Path rejects a directory at the joined
+// path even when both operands pass validation separately.
+func TestPathJoinedType(t *testing.T) {
+	// Resolve relative filenames in an isolated working directory.
+	t.Chdir(t.TempDir())
+	// Create a separate base directory for the join.
+	dir := tsfio.Directory(t.TempDir())
+	// Use the same relative filename for the standalone and joined checks.
+	file := tsfio.Filename("child")
+	// Compute the expected join independently of Path.
+	joined := filepath.Join(string(dir), string(file))
+	// Verify a missing joined path is valid.
+	if got, err := tsfio.Path(dir, file); err != nil || got != tsfio.Filename(joined) {
+		// Stop if the operands or the missing result do not pass validation.
+		t.Fatalf("Path(%q, %q) = (%q, %v), want (%q, nil)", dir, file, got, err, joined)
+	}
+	// Make only the joined path a directory.
+	if err := os.Mkdir(joined, 0755); err != nil {
+		// Stop if the fixture could not be created.
+		t.Fatal(err)
+	}
+	// Verify that the resulting directory is rejected as a filename.
+	if got, err := tsfio.Path(dir, file); got != "" || err == nil {
+		// Report a missing error or a nonempty result on failure.
+		t.Errorf("Path(%q, %q) = (%q, %v), want an empty path and an error", dir, file, got, err)
 	}
 }
 
